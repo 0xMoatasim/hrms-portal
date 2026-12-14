@@ -1,0 +1,40 @@
+@layer theme, base, primereact, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "primereact/resources/primereact.min.css" layer(primereact);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+html.dark {
+  --background: #09090b;
+  --foreground: #f4f4f5;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Ensure PrimeReact full-width inputs & wrappers stretch cleanly inside grid/flex forms */
+.p-password.w-full,
+.p-password.w-full .p-inputtext,
+.p-calendar.w-full,
+.p-calendar.w-full .p-inputtext,
+.p-dropdown.w-full {
+  width: 100%;
+}
