@@ -10,7 +10,9 @@ import Feedback from "@/models/Feedback";
 import Holiday from "@/models/Holiday";
 import KpiGoal from "@/models/KpiGoal";
 import Kudos from "@/models/Kudos";
+import LeaveLedger from "@/models/LeaveLedger";
 import LeaveRequest from "@/models/LeaveRequest";
+import LeaveType from "@/models/LeaveType";
 import Payslip from "@/models/Payslip";
 import Poll from "@/models/Poll";
 import RegularizationRequest from "@/models/RegularizationRequest";
@@ -38,12 +40,142 @@ function monthLabel(monthsOffset) {
 
 let seedPromise = null;
 
+export async function ensureLeaveConfigSeeded() {
+  await connectToDatabase();
+  const year = new Date().getUTCFullYear();
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const leaveTypeCount = await LeaveType.countDocuments();
+  if (leaveTypeCount === 0) {
+    await LeaveType.insertMany([
+      {
+        code: "CL",
+        name: "Casual Leave",
+        isPaid: true,
+        unit: "Full Day",
+        annualQuota: 12,
+        accrualType: "Upfront",
+        carryForwardMax: 0,
+        maxBalanceCap: 12,
+        negativeAllowed: false,
+        sandwichRule: false,
+        requiresAttachmentAfterDays: 0,
+        active: true,
+      },
+      {
+        code: "SL",
+        name: "Sick Leave",
+        isPaid: true,
+        unit: "Full Day",
+        annualQuota: 10,
+        accrualType: "Upfront",
+        carryForwardMax: 5,
+        maxBalanceCap: 15,
+        negativeAllowed: false,
+        sandwichRule: false,
+        requiresAttachmentAfterDays: 2,
+        active: true,
+      },
+      {
+        code: "EL",
+        name: "Earned Leave",
+        isPaid: true,
+        unit: "Full Day",
+        annualQuota: 18,
+        accrualType: "Monthly",
+        carryForwardMax: 15,
+        maxBalanceCap: 30,
+        negativeAllowed: false,
+        sandwichRule: true,
+        requiresAttachmentAfterDays: 0,
+        active: true,
+      },
+      {
+        code: "CO",
+        name: "Comp-Off",
+        isPaid: true,
+        unit: "Full Day",
+        annualQuota: 5,
+        accrualType: "Upfront",
+        carryForwardMax: 0,
+        maxBalanceCap: 10,
+        negativeAllowed: false,
+        sandwichRule: false,
+        requiresAttachmentAfterDays: 0,
+        active: true,
+      },
+      {
+        code: "LOP",
+        name: "Loss of Pay",
+        isPaid: false,
+        unit: "Full Day",
+        annualQuota: 0,
+        accrualType: "Upfront",
+        carryForwardMax: 0,
+        maxBalanceCap: 0,
+        negativeAllowed: true,
+        sandwichRule: false,
+        requiresAttachmentAfterDays: 0,
+        active: true,
+      },
+    ]);
+  }
+
+  const regionalSamples = [
+    {
+      name: "Telangana Formation Day",
+      date: `${year}-06-02`,
+      type: "Public",
+      region: "Telangana",
+      applicableLocations: ["Telangana"],
+      excludedLocations: [],
+    },
+    {
+      name: "Maharashtra Formation Day",
+      date: `${year}-05-01`,
+      type: "Public",
+      region: "Maharashtra",
+      applicableLocations: ["Telangana", "Maharashtra"],
+      excludedLocations: [],
+    },
+  ];
+
+  for (const sample of regionalSamples) {
+    const exists = await Holiday.findOne({ name: sample.name });
+    if (!exists) {
+      await Holiday.create(sample);
+    }
+  }
+
+  const activeTypes = await LeaveType.find({ active: true });
+  const users = await User.find({});
+  for (const user of users) {
+    const existingLedger = await LeaveLedger.countDocuments({ userId: user._id });
+    if (existingLedger === 0) {
+      const accrualRows = activeTypes
+        .filter((lt) => lt.annualQuota > 0)
+        .map((lt) => ({
+          userId: user._id,
+          leaveTypeCode: lt.code,
+          txnType: "ACCRUAL",
+          days: lt.annualQuota,
+          effectiveDate: todayIso,
+          note: `Initial ${year} ${lt.accrualType.toLowerCase()} accrual`,
+        }));
+      if (accrualRows.length > 0) {
+        await LeaveLedger.insertMany(accrualRows);
+      }
+    }
+  }
+}
+
 export async function ensureSeeded(force = false) {
   await connectToDatabase();
 
   if (!force) {
     const existingCount = await User.countDocuments();
     if (existingCount > 0) {
+      await ensureLeaveConfigSeeded();
       return { seeded: false, reason: "Database already contains users." };
     }
   }
@@ -55,6 +187,7 @@ export async function ensureSeeded(force = false) {
   seedPromise = (async () => {
     const existingCount = await User.countDocuments();
     if (existingCount > 0) {
+      await ensureLeaveConfigSeeded();
       return { seeded: false, reason: "Database already contains users." };
     }
 
@@ -75,7 +208,8 @@ export async function ensureSeeded(force = false) {
       emailVerified: true,
       employeeId: "EMP-001",
       dob: "1990-04-15",
-      address: "HQ Tech Park, Bengaluru",
+      address: "HQ Tech Park, Hyderabad",
+      location: "Telangana",
       phone: { countryCode: "+91", number: "9876543210" },
       emergencyContact: { countryCode: "+91", number: "9876543211" },
       dependents: [
@@ -118,6 +252,7 @@ export async function ensureSeeded(force = false) {
       employeeId: "EMP-002",
       dob: "1995-08-22",
       address: "Indiranagar, Bengaluru",
+      location: "Telangana",
       phone: { countryCode: "+91", number: "9876501234" },
       emergencyContact: { countryCode: "+91", number: "9876509999" },
       dependents: [
@@ -463,6 +598,8 @@ export async function ensureSeeded(force = false) {
         },
       ],
     });
+
+    await ensureLeaveConfigSeeded();
 
     return { seeded: true, usersCreated: 2 };
   })();

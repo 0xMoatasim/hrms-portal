@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAuth, sanitizeUser } from "@/lib/auth";
-import { ensureSeeded } from "@/lib/seedData";
+import {
+  computeUserLeaveBalances,
+  isHolidayApplicableToLocation,
+} from "@/lib/leaveEngine";
+import { ensureLeaveConfigSeeded, ensureSeeded } from "@/lib/seedData";
 import Appraisal from "@/models/Appraisal";
 import AttendanceRecord from "@/models/AttendanceRecord";
 import Course from "@/models/Course";
@@ -12,6 +16,7 @@ import Holiday from "@/models/Holiday";
 import KpiGoal from "@/models/KpiGoal";
 import Kudos from "@/models/Kudos";
 import LeaveRequest from "@/models/LeaveRequest";
+import LeaveType from "@/models/LeaveType";
 import Payslip from "@/models/Payslip";
 import Poll from "@/models/Poll";
 import RegularizationRequest from "@/models/RegularizationRequest";
@@ -21,17 +26,10 @@ import TaxDeclaration from "@/models/TaxDeclaration";
 import TravelRequest from "@/models/TravelRequest";
 import User from "@/models/User";
 
-const BASE_LEAVE_QUOTAS = [
-  { id: "lb-1", leaveType: "Annual Leave", total: 18, unit: "days" },
-  { id: "lb-2", leaveType: "Sick Leave", total: 10, unit: "days" },
-  { id: "lb-3", leaveType: "Casual Leave", total: 6, unit: "days" },
-  { id: "lb-4", leaveType: "Comp-Off", total: 3, unit: "days" },
-  { id: "lb-5", leaveType: "WFH", total: 24, unit: "days" },
-];
-
 export async function GET(request) {
   try {
     await ensureSeeded();
+    await ensureLeaveConfigSeeded();
     const auth = await requireAuth(request);
     if (auth.errorResponse) return auth.errorResponse;
 
@@ -42,7 +40,9 @@ export async function GET(request) {
     const [
       allUsers,
       leaveRequests,
+      leaveTypes,
       holidays,
+      leaveBalances,
       shiftSchedules,
       attendanceLogs,
       regularizations,
@@ -62,7 +62,9 @@ export async function GET(request) {
     ] = await Promise.all([
       User.find({}).sort({ createdAt: -1 }),
       LeaveRequest.find(ownFilter).sort({ createdAt: -1 }),
+      LeaveType.find({}).sort({ createdAt: 1 }),
       Holiday.find({}).sort({ date: 1 }),
+      computeUserLeaveBalances(currentUser._id),
       ShiftSchedule.find({}),
       AttendanceRecord.find(ownFilter).sort({ createdAt: -1 }),
       RegularizationRequest.find(ownFilter).sort({ createdAt: -1 }),
@@ -81,19 +83,10 @@ export async function GET(request) {
       SupportTicket.find(ownFilter).sort({ createdAt: -1 }),
     ]);
 
-    const userOwnLeaves = leaveRequests.filter(
-      (r) => String(r.userId) === String(currentUser._id)
+    const userLocation = currentUser.location || "Telangana";
+    const regionalHolidays = holidays.filter((h) =>
+      isHolidayApplicableToLocation(h, userLocation)
     );
-
-    const leaveBalances = BASE_LEAVE_QUOTAS.map((quota) => {
-      const used = userOwnLeaves
-        .filter((r) => r.leaveType === quota.leaveType && r.status === "Approved")
-        .reduce((sum, r) => sum + (r.days || 0), 0);
-      const pending = userOwnLeaves
-        .filter((r) => r.leaveType === quota.leaveType && r.status === "Pending")
-        .reduce((sum, r) => sum + (r.days || 0), 0);
-      return { ...quota, used, pending };
-    });
 
     const progressMap = new Map(
       progressDocs.map((p) => [String(p.courseId), p])
@@ -185,8 +178,10 @@ export async function GET(request) {
       users: directoryUsers,
       workspace: {
         leaveBalances,
+        leaveTypes: leaveTypes.map((x) => x.toJSON()),
         leaveRequests: leaveRequests.map((x) => x.toJSON()),
-        holidays: holidays.map((x) => x.toJSON()),
+        holidays: regionalHolidays.map((x) => x.toJSON()),
+        allHolidays: holidays.map((x) => x.toJSON()),
         geoFence: {
           officeName: "HQ Tech Park Campus",
           latitude: 12.9716,

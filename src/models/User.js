@@ -57,6 +57,11 @@ const UserSchema = new mongoose.Schema(
     bankDetails: { type: BankDetailsSchema, default: () => ({}) },
     department: { type: String, default: "Engineering" },
     jobTitle: { type: String, default: "Employee" },
+    location: {
+      type: String,
+      enum: ["Telangana", "Maharashtra", "Karnataka", "Delhi", "Remote"],
+      default: "Telangana",
+    },
     employmentType: { type: String, default: "Full-time" },
     workMode: { type: String, default: "Hybrid" },
     startDate: { type: String, default: "" },

@@ -108,6 +108,7 @@ export function sanitizeUser(userDoc) {
     },
     department: obj.department || "Engineering",
     jobTitle: obj.jobTitle || "Employee",
+    location: obj.location || "Telangana",
     employmentType: obj.employmentType || "Full-time",
     workMode: obj.workMode || "Hybrid",
     startDate: obj.startDate || "",

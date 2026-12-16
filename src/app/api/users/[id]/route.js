@@ -57,6 +57,7 @@ export async function PATCH(request, context) {
       "address",
       "department",
       "jobTitle",
+      "location",
       "employmentType",
       "workMode",
       "startDate",

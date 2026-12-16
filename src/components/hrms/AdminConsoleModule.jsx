@@ -4,8 +4,11 @@ import { useState } from "react";
 import { Button } from "primereact/button";
 import { Column } from "primereact/column";
 import { DataTable } from "primereact/datatable";
+import { Dropdown } from "primereact/dropdown";
 import { Message } from "primereact/message";
+import { TabPanel, TabView } from "primereact/tabview";
 import { Tag } from "primereact/tag";
+import { LeaveConfigPanel } from "@/components/hrms/LeaveConfigPanel";
 import {
   ApprovalStatusTag,
   formatInr,
@@ -14,6 +17,14 @@ import {
 } from "@/components/hrms/PrimeUiHelpers";
 import { apiFetch } from "@/lib/apiClient";
 
+const USER_LOCATION_OPTIONS = [
+  { label: "Telangana", value: "Telangana" },
+  { label: "Maharashtra", value: "Maharashtra" },
+  { label: "Karnataka", value: "Karnataka" },
+  { label: "Delhi", value: "Delhi" },
+  { label: "Remote", value: "Remote" },
+];
+
 export function AdminConsoleModule({
   data,
   users,
@@ -21,6 +32,7 @@ export function AdminConsoleModule({
   onRefresh,
 }) {
   const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState(0);
 
   const pendingLeaves = data.leaveRequests.filter((r) => r.status === "Pending");
   const pendingExpenses = data.expenseClaims.filter((c) => c.status === "Pending");
@@ -42,7 +54,10 @@ export function AdminConsoleModule({
         <Message severity="error" text={error} className="w-full justify-start" />
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <TabView activeIndex={activeTab} onTabChange={(e) => setActiveTab(e.index)}>
+        <TabPanel header="Overview & User Management" leftIcon="pi pi-shield mr-2">
+          <div className="space-y-6 pt-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-xs text-zinc-500">Total Employees</p>
           <p className="mt-1 text-2xl font-bold text-blue-600">{users.length}</p>
@@ -191,6 +206,24 @@ export function AdminConsoleModule({
           <Column field="fullName" header="Name" />
           <Column field="email" header="Work Email" />
           <Column
+            header="Location"
+            body={(u) => (
+              <Dropdown
+                value={u.location || "Telangana"}
+                options={USER_LOCATION_OPTIONS}
+                onChange={(e) =>
+                  runAction(() =>
+                    apiFetch(`/api/users/${u.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ location: e.value }),
+                    })
+                  )
+                }
+                className="w-36"
+              />
+            )}
+          />
+          <Column
             header="Salary"
             body={(u) => (u.annualSalary ? formatInr(u.annualSalary) : "—")}
           />
@@ -275,6 +308,19 @@ export function AdminConsoleModule({
           />
         </DataTable>
       </SectionCard>
+          </div>
+        </TabPanel>
+
+        <TabPanel header="Leave Configuration" leftIcon="pi pi-sliders-h mr-2">
+          <div className="pt-2">
+            <LeaveConfigPanel
+              leaveTypes={data.leaveTypes || []}
+              holidays={data.allHolidays || data.holidays || []}
+              onRefresh={onRefresh}
+            />
+          </div>
+        </TabPanel>
+      </TabView>
     </div>
   );
 }

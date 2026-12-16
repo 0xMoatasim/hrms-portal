@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "primereact/button";
 import { Calendar } from "primereact/calendar";
 import { Column } from "primereact/column";
 import { DataTable } from "primereact/datatable";
 import { Dropdown } from "primereact/dropdown";
-import { InputText } from "primereact/inputtext";
 import { InputTextarea } from "primereact/inputtextarea";
 import { Message } from "primereact/message";
+import { Tag } from "primereact/tag";
 import { FormField } from "@/components/FormField";
 import { useLocationTime } from "@/components/hrms/LocationTimeBar";
 import {
@@ -20,41 +20,63 @@ import {
 } from "@/components/hrms/PrimeUiHelpers";
 import { apiFetch } from "@/lib/apiClient";
 
-const LEAVE_TYPE_OPTIONS = [
-  { label: "Annual Leave", value: "Annual Leave" },
-  { label: "Sick Leave", value: "Sick Leave" },
-  { label: "Casual Leave", value: "Casual Leave" },
-  { label: "Comp-Off", value: "Comp-Off" },
-  { label: "WFH", value: "WFH" },
+const SESSION_OPTIONS = [
+  { label: "Full Day", value: "Full Day" },
+  { label: "Morning (Half)", value: "Morning" },
+  { label: "Afternoon (Half)", value: "Afternoon" },
 ];
 
-const HOLIDAY_TYPE_OPTIONS = [
-  { label: "Public", value: "Public" },
-  { label: "Optional", value: "Optional" },
-];
+export function LeaveModule({
+  data,
+  isAdmin = false,
+  userLocation = "Telangana",
+  onRefresh,
+}) {
+  const { todayIso, currentYear } = useLocationTime();
 
-function computeDaysInclusive(start, end) {
-  if (!start || !end) return 1;
-  const diffMs = new Date(end).getTime() - new Date(start).getTime();
-  if (Number.isNaN(diffMs) || diffMs < 0) return 1;
-  return Math.floor(diffMs / 86400000) + 1;
-}
+  const activeLeaveTypes = (data.leaveTypes || []).filter((lt) => lt.active !== false);
+  const leaveTypeOptions = activeLeaveTypes.map((lt) => ({
+    label: `${lt.name} (${lt.code})${lt.isPaid ? "" : " - Unpaid"}`,
+    value: lt.code,
+  }));
 
-export function LeaveModule({ data, isAdmin = false, onRefresh }) {
-  const { todayIso, currentYear, locationLabel } = useLocationTime();
-
-  const [leaveType, setLeaveType] = useState("Annual Leave");
+  const [leaveTypeCode, setLeaveTypeCode] = useState(
+    activeLeaveTypes[0]?.code || "CL"
+  );
   const [customStartDate, setCustomStartDate] = useState(null);
   const [customEndDate, setCustomEndDate] = useState(null);
+  const [startSession, setStartSession] = useState("Full Day");
+  const [endSession, setEndSession] = useState("Full Day");
   const [reason, setReason] = useState("");
   const [error, setError] = useState(null);
-
-  const [holidayName, setHolidayName] = useState("");
-  const [holidayDate, setHolidayDate] = useState("");
-  const [holidayType, setHolidayType] = useState("Public");
+  const [preview, setPreview] = useState(null);
 
   const startDate = customStartDate ?? todayIso;
   const endDate = customEndDate ?? todayIso;
+
+  useEffect(() => {
+    if (!leaveTypeCode || !startDate || !endDate) return;
+    let active = true;
+    apiFetch("/api/leave/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        leaveTypeCode,
+        startDate,
+        endDate,
+        startSession,
+        endSession,
+      }),
+    })
+      .then((res) => {
+        if (active) setPreview(res);
+      })
+      .catch(() => {
+        if (active) setPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [leaveTypeCode, startDate, endDate, startSession, endSession]);
 
   async function handleApplyLeave(event) {
     event.preventDefault();
@@ -64,23 +86,20 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
       setError("Select start and end dates.");
       return;
     }
-    if (endDate < startDate) {
-      setError("End date cannot be earlier than start date.");
-      return;
-    }
     if (reason.trim().length < 4) {
       setError("Please enter a short reason.");
       return;
     }
 
     try {
-      await apiFetch("/api/leaves", {
+      await apiFetch("/api/leave/requests", {
         method: "POST",
         body: JSON.stringify({
-          leaveType,
+          leaveTypeCode,
           startDate,
           endDate,
-          days: computeDaysInclusive(startDate, endDate),
+          startSession,
+          endSession,
           reason: reason.trim(),
         }),
       });
@@ -93,7 +112,7 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
 
   async function handleStatusAction(req, nextStatus) {
     try {
-      await apiFetch("/api/leaves", {
+      await apiFetch("/api/leave/requests", {
         method: "PATCH",
         body: JSON.stringify({ id: req.id, status: nextStatus }),
       });
@@ -103,49 +122,18 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
     }
   }
 
-  async function handleAddHoliday(event) {
-    event.preventDefault();
-    if (!holidayName.trim() || !holidayDate) return;
-    try {
-      await apiFetch("/api/holidays", {
-        method: "POST",
-        body: JSON.stringify({
-          name: holidayName.trim(),
-          date: holidayDate,
-          type: holidayType,
-          region: locationLabel,
-        }),
-      });
-      setHolidayName("");
-      setHolidayDate("");
-      await onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add holiday.");
-    }
-  }
-
-  async function handleDeleteHoliday(id) {
-    try {
-      await apiFetch(`/api/holidays?id=${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      await onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove holiday.");
-    }
-  }
-
   const holidays = data.holidays || [];
 
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Leave, Comp-Off & WFH Balances"
-        subtitle="Real-time quota utilization across categories"
+        title="Leave Balances (Ledger)"
+        subtitle="Real-time balances computed from LeaveLedger transactions"
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {data.leaveBalances.map((bal) => {
-            const available = Math.max(0, bal.total - bal.used - bal.pending);
+            const available =
+              bal.available ?? Math.max(0, bal.total - bal.used - bal.pending);
             const pct =
               bal.total > 0 ? ((bal.used + bal.pending) / bal.total) * 100 : 0;
             return (
@@ -153,13 +141,18 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
                 key={bal.id}
                 className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
               >
-                <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                  {bal.leaveType}
-                </p>
+                <div className="flex items-center justify-between gap-1">
+                  <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                    {bal.leaveType}
+                  </p>
+                  {bal.sandwichRule && (
+                    <Tag value="Sandwich" severity="warning" />
+                  )}
+                </div>
                 <p className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
                   {available}{" "}
                   <span className="text-xs font-normal text-zinc-500">
-                    / {bal.total} {bal.unit} left
+                    / {bal.total} {bal.unit}
                   </span>
                 </p>
                 <div className="mt-3">
@@ -176,18 +169,20 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
 
       <SectionCard
         title="Apply for Leave / Comp-Off / WFH"
-        subtitle="Submit a new time-off or remote work request"
+        subtitle="Live day & regional holiday calculation powered by policy engine"
       >
         <form onSubmit={handleApplyLeave} className="space-y-4">
-          {error && <Message severity="error" text={error} className="w-full justify-start" />}
+          {error && (
+            <Message severity="error" text={error} className="w-full justify-start" />
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <FormField id="leave-type" label="Request Type" required>
+            <FormField id="leave-type" label="Leave Type" required>
               <Dropdown
                 inputId="leave-type"
-                value={leaveType}
-                options={LEAVE_TYPE_OPTIONS}
-                onChange={(e) => setLeaveType(e.value)}
+                value={leaveTypeCode}
+                options={leaveTypeOptions}
+                onChange={(e) => setLeaveTypeCode(e.value)}
                 className="w-full"
               />
             </FormField>
@@ -215,7 +210,63 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
                 inputClassName="w-full"
               />
             </FormField>
+
+            <FormField id="leave-start-session" label="Start Session">
+              <Dropdown
+                inputId="leave-start-session"
+                value={startSession}
+                options={SESSION_OPTIONS}
+                onChange={(e) => setStartSession(e.value)}
+                className="w-full"
+              />
+            </FormField>
+
+            <FormField id="leave-end-session" label="End Session">
+              <Dropdown
+                inputId="leave-end-session"
+                value={endSession}
+                options={SESSION_OPTIONS}
+                onChange={(e) => setEndSession(e.value)}
+                className="w-full"
+              />
+            </FormField>
           </div>
+
+          {preview && (
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                preview.valid
+                  ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+                  : "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span>
+                  Working Days: {preview.workingDays} · Available:{" "}
+                  {preview.availableBalance} day(s)
+                </span>
+                <span>
+                  Location: {preview.userLocation} · Skipped Weekends:{" "}
+                  {preview.skippedWeekends}
+                </span>
+              </div>
+              {preview.skippedHolidays?.length > 0 && (
+                <p className="mt-1">
+                  Skipped Regional Holidays:{" "}
+                  {preview.skippedHolidays
+                    .map((h) => `${h.name} (${h.date})`)
+                    .join(", ")}
+                </p>
+              )}
+              {preview.errors?.length > 0 && (
+                <ul className="mt-1 list-inside list-disc text-red-700 dark:text-red-300">
+                  {preview.errors.map((err) => (
+                    <li key={err}>{err}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <FormField id="leave-reason" label="Reason / Handover Notes" required>
             <InputTextarea
@@ -230,54 +281,18 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
 
           <Button
             type="submit"
-            label={`Submit ${leaveType} Request (${computeDaysInclusive(startDate, endDate)} day(s))`}
+            label={`Submit Request (${preview?.workingDays ?? 1} working day(s))`}
             icon="pi pi-send"
+            disabled={preview ? !preview.valid : false}
           />
         </form>
       </SectionCard>
 
       <SectionCard
-        title={`Holiday Calendar (${currentYear})`}
-        subtitle={`Regional holidays synced for ${locationLabel}`}
+        title={`Regional Holiday Calendar (${currentYear})`}
+        subtitle={`Filtered for your assigned location: ${userLocation}`}
+        action={<Tag value={`Location: ${userLocation}`} severity="info" rounded />}
       >
-        {isAdmin && (
-          <form
-            onSubmit={handleAddHoliday}
-            className="mb-4 grid grid-cols-1 gap-3 border-b border-zinc-200 pb-4 sm:grid-cols-12 dark:border-zinc-800"
-          >
-            <div className="sm:col-span-5">
-              <InputText
-                placeholder="Holiday Name"
-                value={holidayName}
-                onChange={(e) => setHolidayName(e.target.value)}
-                className="w-full"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <Calendar
-                value={parseLocalDate(holidayDate)}
-                onChange={(e) => setHolidayDate(formatLocalDate(e.value))}
-                dateFormat="yy-mm-dd"
-                placeholder="YYYY-MM-DD"
-                showIcon
-                className="w-full"
-                inputClassName="w-full"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Dropdown
-                value={holidayType}
-                options={HOLIDAY_TYPE_OPTIONS}
-                onChange={(e) => setHolidayType(e.value)}
-                className="w-full"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" label="Add" icon="pi pi-plus" className="w-full" />
-            </div>
-          </form>
-        )}
-
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {holidays.map((hol) => (
             <div
@@ -292,22 +307,10 @@ export function LeaveModule({ data, isAdmin = false, onRefresh }) {
                   {hol.date}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
-                  {hol.type}
-                </span>
-                {isAdmin && (
-                  <Button
-                    type="button"
-                    icon="pi pi-trash"
-                    size="small"
-                    severity="danger"
-                    text
-                    aria-label={`Remove ${hol.name}`}
-                    onClick={() => handleDeleteHoliday(hol.id)}
-                  />
-                )}
-              </div>
+              <Tag
+                value={hol.type}
+                severity={hol.type === "Public" ? "info" : "secondary"}
+              />
             </div>
           ))}
         </div>

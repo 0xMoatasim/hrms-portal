@@ -305,6 +305,7 @@ export function HrmsWorkspace({ session, onSessionUpdated }) {
               <LeaveModule
                 data={data}
                 isAdmin={isAdmin}
+                userLocation={session.location || "Telangana"}
                 onRefresh={loadBootstrap}
               />
             )}

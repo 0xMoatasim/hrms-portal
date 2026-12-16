@@ -6,14 +6,21 @@ const LeaveRequestSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     employeeName: { type: String, required: true },
     employeeEmail: { type: String, required: true },
-    leaveType: {
-      type: String,
-      enum: ["Annual Leave", "Sick Leave", "Casual Leave", "Comp-Off", "WFH"],
-      required: true,
-    },
+    leaveType: { type: String, required: true },
+    leaveTypeCode: { type: String, uppercase: true, trim: true, default: "CL" },
     startDate: { type: String, required: true },
     endDate: { type: String, required: true },
-    days: { type: Number, required: true, min: 1 },
+    startSession: {
+      type: String,
+      enum: ["Full Day", "Morning", "Afternoon"],
+      default: "Full Day",
+    },
+    endSession: {
+      type: String,
+      enum: ["Full Day", "Morning", "Afternoon"],
+      default: "Full Day",
+    },
+    days: { type: Number, required: true, min: 0.5 },
     reason: { type: String, required: true },
     approver: { type: String, default: "HR & Engineering Admin" },
     status: {
